@@ -24,7 +24,7 @@
   - `core.py`: Main typographic fixing logic.
   - `rules/`: Language-specific YAML rules.
   - `__main__.py`: CLI entry point.
-- `tests/`: Unittest-based test suite (80 tests).
+- `tests/`: Unittest-based test suite (87 tests).
 - `docs/`: Documentation website (SEO-friendly HTML).
 - `CONTRIBUTING.md`: Guidelines for contributors (code style, English comments, rules).
 - `Makefile`: Build and release automation.
@@ -40,7 +40,7 @@
 - **Aggressive mode:** Optional conversion of symbols like `(c)` to `©`, `+-` to `±`.
 
 ## Roadmap / Improvements
-- [x] Add robust testing suite (80 tests).
+- [x] Add robust testing suite (87 tests).
 - [x] Implement basic `--aggressive` mode (symbols, etc.).
 - [x] Add more languages (33+ languages supported).
 - [x] Automate builds and releases (Makefile + GoReleaser).
@@ -54,8 +54,10 @@
 ## Rules for AI Agents
 - **Strictly follow `CONTRIBUTING.md`** for code style, documentation, and mandatory English comments.
 - Always run `make test` (or `pytest tests/`) before pushing any changes to the rules or core logic.
-- Available CLI options: `--lang`, `--auto-detect`, `--in-place`, `--backup`, `--dry-run`, `--diff`, `--recursive`, `--aggressive`, `--include`, `--exclude`, `--verbose`
+- Available CLI options: `--lang`, `--auto-detect`, `--in-place`, `--backup`, `--dry-run`, `--diff`, `--recursive`, `--aggressive`, `--include`, `--exclude`, `--verbose`, `--jobs`
 - Use `lxml` parser for HTML files (faster than html.parser)
 - Rules loading uses caching (`@lru_cache`) for performance
+- Per-file work lives in `process_file()` and must stay free of shared state and output (it runs in worker processes for `--jobs`); all printing and writing happens in `main()`, in input order, so parallel output equals sequential output
+- PyInstaller builds need `multiprocessing.freeze_support()` at the start of `main()` for `--jobs` workers
 - PyInstaller --onefile bundles must filter interpreter flags (`-B`, `-S`, `-I`, `-c`) from `sys.argv` to avoid argparse errors
 - NEVER include `-v` in the PyInstaller flag filter — TypoLima uses it as `--verbose` short alias

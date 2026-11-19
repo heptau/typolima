@@ -21,6 +21,9 @@ exclude:
 #   - "*.html"
 #   - "*.md"
 
+# Parallel worker processes: a number or "auto" (default: 1 = sequential)
+# jobs: auto
+
 # Create backup before in-place changes
 # backup: true
 

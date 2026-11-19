@@ -5,6 +5,7 @@ typolima – conservative typographic fixer for HTML/text
 
 import argparse
 import difflib
+import os
 import re
 import sys
 from importlib.metadata import version as get_package_version
@@ -860,7 +861,142 @@ def _matches_pattern(path: Path, patterns: list) -> bool:
     return False
 
 
+_HTML_EXTENSIONS = (".html", ".htm", ".php", ".hbs", ".liquid", ".latte")
+
+def _available_cpus() -> int:
+    """CPUs this process may actually use (respects affinity/cgroup limits where known)."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except AttributeError:  # macOS, Windows
+        return max(1, os.cpu_count() or 1)
+
+
+def parse_jobs(value: Any) -> Optional[int]:
+    """Parse a --jobs / config value: "auto" or a positive integer."""
+    if isinstance(value, str) and value.strip().lower() == "auto":
+        return _available_cpus()
+    try:
+        jobs = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"invalid jobs value {value!r} (use a number or 'auto')")
+    if jobs < 1:
+        raise ValueError("jobs must be at least 1")
+    return jobs
+
+
+def effective_jobs(requested: int, file_count: int) -> int:
+    """Never run more workers than there are CPUs or files."""
+    return max(1, min(requested, _available_cpus(), file_count))
+
+
+def _count_stats(orig: str, new: str) -> Dict[str, int]:
+    """Count the changes between two versions of a file (for --verbose)."""
+    def _count(text, chars):
+        return sum(text.count(c) for c in chars)
+
+    # Straight quotes that disappeared were replaced by typographic
+    # ones; en/em dashes and NBSPs that appeared were inserted.
+    return {
+        "quotes": max(0, orig.count('"') - new.count('"')),
+        "dashes": max(0, _count(new, "–—") - _count(orig, "–—")),
+        "nbsp": max(0, _count(new, "  ") - _count(orig, "  ")),
+    }
+
+
+def process_file(path: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Read and fix one file without touching any shared state or the output
+    streams, so it can run in a worker process. Everything the caller needs
+    to report is returned: `status` ("ok" or "skipped"), the `warnings` to
+    print to stderr (in order), `orig`/`new` text and, for --verbose, `stats`.
+    """
+    result = {"path": path, "status": "skipped", "warnings": [], "orig": None, "new": None, "stats": None}
+
+    try:
+        orig = path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError) as e:
+        result["warnings"].append(f"Warning: cannot read {path}: {e}")
+        return result
+
+    suffix = path.suffix.lower()
+
+    # Determine which rules to use
+    if opts["auto_detect"]:
+        detected_lang = auto_detect_language(path, orig if suffix in _HTML_EXTENSIONS else None)
+        # An explicit --lang (or config language) is the fallback.
+        if not detected_lang:
+            detected_lang = normalize_lang(opts["lang"])
+        if not detected_lang:
+            result["warnings"].append(f"Warning: could not detect language for {path}, skipping")
+            return result
+        try:
+            rules = load_rules(detected_lang)
+        except (FileNotFoundError, ValueError, yaml.YAMLError) as e:
+            result["warnings"].append(
+                f"Warning: cannot load rules for detected language '{detected_lang}' for {path}: {e}"
+            )
+            return result
+    else:
+        rules = load_rules(opts["default_lang"])
+    if opts["aggressive"]:
+        rules["_aggressive_active"] = True
+
+    try:
+        if suffix in _HTML_EXTENSIONS:
+            if opts["preserve_format"] or not _can_reserialize(orig, suffix):
+                new = process_html_preserve_format(orig, rules)
+            else:
+                soup = BeautifulSoup(orig, "lxml")
+                process_soup(soup, rules)
+                new = str(soup)
+        elif suffix == ".md":
+            new = fix_markdown(orig, rules)
+        else:
+            new = fix_text(orig, rules)
+    except Exception as e:
+        result["warnings"].append(f"Warning: failed to process {path}: {e}")
+        return result
+
+    result["status"] = "ok"
+    result["orig"] = orig
+    result["new"] = new
+    if opts["verbose"] and new != orig:
+        result["stats"] = _count_stats(orig, new)
+    return result
+
+
+def _process_file_args(args: tuple) -> Dict[str, Any]:
+    """Top-level (picklable) adapter for ProcessPoolExecutor.map()."""
+    return process_file(*args)
+
+
+def _iter_results(paths: List[Path], opts: Dict[str, Any], jobs: int):
+    """
+    Yield process_file() results in the order of `paths`. With jobs > 1 the
+    files are fixed in worker processes (the GIL rules threads out); results
+    are still yielded in input order, so the output is identical to a
+    sequential run.
+    """
+    if jobs <= 1 or len(paths) <= 1:
+        for path in paths:
+            yield process_file(path, opts)
+        return
+
+    from concurrent.futures import ProcessPoolExecutor
+
+    workers = effective_jobs(jobs, len(paths))
+    # Chunks keep the IPC overhead low while still balancing uneven files.
+    chunksize = max(1, min(32, len(paths) // (workers * 4)))
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        yield from pool.map(_process_file_args, ((p, opts) for p in paths), chunksize=chunksize)
+
+
 def main():
+    # PyInstaller --onefile: a multiprocessing worker re-executes the binary;
+    # this makes it run the worker and exit instead of parsing arguments.
+    import multiprocessing
+    multiprocessing.freeze_support()
+
     # Filter out PyInstaller isolation flags that leak into sys.argv[1:].
     # PyInstaller --onefile bundles add interpreter flags like -B -S -I -c
     # to argv, which argparse then mistakes for script arguments.
@@ -901,6 +1037,7 @@ def main():
     parser.add_argument("--include", metavar="PATTERN", action="append", default=[], help="include files matching pattern (glob). Can be used multiple times")
     parser.add_argument("--exclude", metavar="PATTERN", action="append", default=[], help="exclude files matching pattern (glob). Can be used multiple times")
     parser.add_argument("--verbose", "-v", action="store_true", help="show detailed statistics about changes")
+    parser.add_argument("--jobs", "-j", metavar="N", default=None, help="process files in parallel with N worker processes, or 'auto' for all available CPUs. Capped at the CPU and file count. Default: 1 (sequential)")
 
     args = parser.parse_args()
 
@@ -939,6 +1076,15 @@ def main():
     if not args.auto_detect and config.get("auto_detect"):
         args.auto_detect = config.get("auto_detect")
 
+    raw_jobs = args.jobs if args.jobs is not None else config.get("jobs")
+    jobs_requested = 1
+    if raw_jobs is not None:
+        try:
+            jobs_requested = parse_jobs(raw_jobs)
+        except ValueError as e:
+            print(f"Error: --jobs: {e}", file=sys.stderr)
+            sys.exit(2)
+
     if not args.lang and not args.auto_detect:
         # Distinguish between a real user error and a spurious
         # invocation from a PyInstaller subprocess (bootloader
@@ -952,14 +1098,13 @@ def main():
         sys.exit(2)
 
     # If not auto-detect, load rules once
-    default_rules = None
+    default_lang = None
     if not args.auto_detect:
         try:
             # Accept "CS", "cz", "en-us", "cs-CZ"; unknown names are passed
             # on unchanged so the error names what the user typed.
-            default_rules = load_rules(normalize_lang(args.lang) or str(args.lang))
-            if args.aggressive:
-                default_rules["_aggressive_active"] = True
+            default_lang = normalize_lang(args.lang) or str(args.lang)
+            load_rules(default_lang)  # fail fast, before any file is touched
         except (FileNotFoundError, ValueError, yaml.YAMLError) as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(2)
@@ -1013,8 +1158,20 @@ def main():
 
     changed = 0
     errors = 0
-    html_extensions = [".html", ".htm", ".php", ".hbs", ".liquid", ".latte"]
     stats = {"quotes": 0, "dashes": 0, "nbsp": 0, "apostrophes": 0, "symbols": 0, "spaces": 0}
+
+    opts = {
+        "auto_detect": args.auto_detect,
+        "lang": args.lang,
+        "default_lang": default_lang,
+        "aggressive": args.aggressive,
+        "preserve_format": args.preserve_format,
+        "verbose": args.verbose,
+    }
+
+    jobs = effective_jobs(jobs_requested, len(paths))
+
+    iterator = _iter_results(paths, opts, jobs)
 
     # Show a simple progress indicator for larger batches.
     # For small file counts the per-file "Fixed: ..." output is
@@ -1026,10 +1183,10 @@ def main():
         _progress_total = len(paths)
         _progress_start = _time.time()
 
-        def _make_progress_iter():
+        def _progress_iter(results):
             import sys as _sys
             n = 0
-            for p in paths:
+            for r in results:
                 n += 1
                 elapsed = _time.time() - _progress_start
                 avg = elapsed / n if n else 0
@@ -1045,60 +1202,22 @@ def main():
                     f"[{elapsed:.2f}s, avg {avg_str}/file]   "
                 )
                 _sys.stderr.flush()
-                yield p
+                yield r
             # Clear the progress line at the end
             _sys.stderr.write("\r" + " " * 80 + "\r")
             _sys.stderr.flush()
 
-        iterator = _make_progress_iter()
-    else:
-        iterator = paths
+        iterator = _progress_iter(iterator)
 
-    for path in iterator:
-        try:
-            orig = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError) as e:
-            print(f"Warning: cannot read {path}: {e}", file=sys.stderr)
+    for result in iterator:
+        path = result["path"]
+        for warning in result["warnings"]:
+            print(warning, file=sys.stderr)
+        if result["status"] != "ok":
             errors += 1
             continue
 
-        # Determine which rules to use
-        if args.auto_detect:
-            detected_lang = auto_detect_language(path, orig if path.suffix.lower() in html_extensions else None)
-            # An explicit --lang (or config language) is the fallback.
-            if not detected_lang:
-                detected_lang = normalize_lang(args.lang)
-            if not detected_lang:
-                print(f"Warning: could not detect language for {path}, skipping", file=sys.stderr)
-                errors += 1
-                continue
-            try:
-                rules = load_rules(detected_lang)
-                if args.aggressive:
-                    rules["_aggressive_active"] = True
-            except (FileNotFoundError, ValueError, yaml.YAMLError) as e:
-                print(f"Warning: cannot load rules for detected language '{detected_lang}' for {path}: {e}", file=sys.stderr)
-                errors += 1
-                continue
-        else:
-            rules = default_rules
-
-        try:
-            if path.suffix.lower() in html_extensions:
-                if args.preserve_format or not _can_reserialize(orig, path.suffix.lower()):
-                    new = process_html_preserve_format(orig, rules)
-                else:
-                    soup = BeautifulSoup(orig, "lxml")
-                    process_soup(soup, rules)
-                    new = str(soup)
-            elif path.suffix.lower() == ".md":
-                new = fix_markdown(orig, rules)
-            else:
-                new = fix_text(orig, rules)
-        except Exception as e:
-            print(f"Warning: failed to process {path}: {e}", file=sys.stderr)
-            errors += 1
-            continue
+        orig, new = result["orig"], result["new"]
 
         if new == orig:
             # Filter mode still has to emit the (unchanged) text.
@@ -1108,15 +1227,9 @@ def main():
 
         changed += 1
 
-        if args.verbose:
-            # Straight quotes that disappeared were replaced by typographic
-            # ones; en/em dashes and NBSPs that appeared were inserted.
-            def _count(text, chars):
-                return sum(text.count(c) for c in chars)
-
-            stats["quotes"] += max(0, orig.count('"') - new.count('"'))
-            stats["dashes"] += max(0, _count(new, "–—") - _count(orig, "–—"))
-            stats["nbsp"] += max(0, _count(new, "\u00a0\u202f") - _count(orig, "\u00a0\u202f"))
+        if result["stats"]:
+            for key, value in result["stats"].items():
+                stats[key] += value
 
         if args.dry_run:
             if args.diff:

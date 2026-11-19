@@ -28,6 +28,7 @@ TypoLima supports these CLI options:
 - `--include PATTERN` - Include files matching glob pattern
 - `--exclude PATTERN` - Exclude files matching glob pattern
 - `--verbose` / `-v` - Show detailed statistics about changes
+- `--jobs N|auto` / `-j` - Process files in parallel worker processes (opt-in; default is sequential). `auto` uses all available CPUs; N is capped at the CPU and file count. Output is identical to a sequential run
 - `.typolimarc` - YAML config file in project root for default settings
 
 ## Development Workflow
