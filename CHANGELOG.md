@@ -5,6 +5,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-05
+
 ### Added
 - `--jobs N|auto` / `-j` (and `jobs:` in `.typolimarc`): opt-in parallel processing in worker processes. The default stays sequential; `auto` uses all available CPUs and N is capped at the CPU and file count. Results, messages and `--verbose` statistics are identical to a sequential run and keep input order. A 300-page site (34 MB) went from 28 s to 5.6 s on 10 cores.
 
