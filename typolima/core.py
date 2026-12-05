@@ -377,6 +377,9 @@ def _restore_spans(text: str, spans: List[str]) -> Optional[str]:
 # source has no space between the number and the letters.
 _GLUED_NUMBER_SUFFIXES = {"st", "nd", "rd", "th", "D", "G", "K", "k", "x", "X", "p", "i"}
 
+# French ordinals (1er, 1re, 2e, 3es, 2nd) are written without a space too.
+_GLUED_LOCALE_SUFFIXES = {"fr": {"er", "re", "e", "es", "ers", "res", "nd", "nde", "nds", "ndes"}}
+
 
 def fix_text(text: str, rules: Dict[str, Any], context: str = "") -> str:
     """
@@ -465,7 +468,7 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
             start, end = match.span()
             before = text[start - 1] if start else ""
             after = text[end] if end < len(text) else ""
-            if (before and before in "/?&=_#@") or (after and after in "/?&=_#@"):
+            if (before and before in "/?&=_#@-") or (after and after in "/?&=_#@-"):
                 return match.group(0)
             head = context + text[:start]
             for lab in identifier_labels:
@@ -487,7 +490,8 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
         def bind_unit(match):
             gap, unit = match.group(2), match.group(3)
             if not gap:
-                if unit in _GLUED_NUMBER_SUFFIXES:
+                if unit in _GLUED_NUMBER_SUFFIXES or unit in _GLUED_LOCALE_SUFFIXES.get(
+                        rules.get("locale"), ()):
                     return match.group(0)
                 # Letters on both sides of the number: an identifier such
                 # as H2O or B2B, not a quantity with a unit.
@@ -577,7 +581,9 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
             text = re.sub(rf"(?<=\S)[ \t]+{re.escape(c)}", c, text)
 
     # Slash cleanup: A / B -> A/B (conservative for short words/numbers)
-    text = re.sub(r"(\w) +/ +(\w)", r"\1/\2", text)
+    # Disabled with `punctuation.compact_slash: false` (e.g. French "16 A / 250 V").
+    if punc.get("compact_slash", True):
+        text = re.sub(r"(\w) +/ +(\w)", r"\1/\2", text)
 
     # Degree symbol: 20°C -> 20 °C (common in CS, SK, DE, FR)
     if rules.get("locale") in ["cs", "sk", "de", "fr"]:

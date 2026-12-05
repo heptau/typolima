@@ -103,7 +103,7 @@ class TestTypoLima(unittest.TestCase):
         # ':' gets NBSP before. 'la' is a preposition, gets NBSP after. 'C'est' becomes 'C’est'.
         self.assertEqual(typolima.fix_text("C'est quoi : la vie", rules), "C’est quoi\u00A0: la\u00A0vie")
         # French open-quote should have NBSP after it
-        self.assertEqual(typolima.fix_text('«bonjour»', rules), '«\u00A0bonjour»')
+        self.assertEqual(typolima.fix_text('«bonjour\u00A0»', rules), '«\u00A0bonjour\u00A0»')
 
     def test_it_rules(self):
         rules = typolima.load_rules("it", self.rules_dir)

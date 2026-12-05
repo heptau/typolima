@@ -11,9 +11,8 @@ dashes:
   # Em-dash for parenthetical thoughts or dialogues
   - pattern: " --? "
     replacement: "[NBSP]— "
-  # Ranges (en-dash)
-  - pattern: "(?<=\\d)-(?=\\d)"
-    replacement: "–"
+  # No hyphen -> en-dash rule between digits: "IEC 60906-1" or "SANS 164-5"
+  # are identifiers, not ranges.
   - pattern: "\\.{3,}"
     replacement: "…"
 
@@ -25,7 +24,9 @@ numbers:
   unit_nnbsp: true
 
 punctuation:
-  space_before: ["?", "!", ":", ";", "%"]
+  space_before: ["?", "!", ":", ";", "%", "»"]
   space_after:  ["«"]
+  # Keep "16 A / 250 V" as written.
+  compact_slash: false
 
 custom_regex: []

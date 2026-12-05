@@ -262,5 +262,36 @@ class TestCli(unittest.TestCase):
             self.assertEqual(result.stdout, "„Ahoj“\n", result.stderr)
 
 
+class TestFrenchIdentifiers(unittest.TestCase):
+    """Issue #1: French rules must not corrupt standards, ordinals or guillemets."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fr = typolima.load_rules("fr")
+
+    def fix(self, text):
+        return typolima.fix_text(text, self.fr)
+
+    def test_standard_numbers_untouched(self):
+        self.assertIn("IEC 60906-1", self.fix("La norme IEC 60906-1."))
+        self.assertIn("SANS 164-5", self.fix("La norme SANS 164-5."))
+
+    def test_ordinals_stay_glued(self):
+        for word in ("1er", "1re", "2e", "3es"):
+            self.assertIn(f"{word} ", self.fix(f"le {word} jour"))
+
+    def test_guillemets_nbsp_both_sides_and_idempotent(self):
+        once = self.fix("Mais « ne présente pas de risque » est autre.")
+        self.assertIn(f"«{NBSP}ne", once)
+        self.assertIn(f"risque{NBSP}»", once)
+        self.assertEqual(self.fix(once), once)
+
+    def test_slash_spacing_kept(self):
+        self.assertIn("16\u00a0A / 250\u00a0V", self.fix("16 A / 250 V"))
+
+    def test_standalone_thousands_still_grouped(self):
+        self.assertIn(f"1{NBSP}234{NBSP}567", self.fix("1234567"))
+
+
 if __name__ == "__main__":
     unittest.main()

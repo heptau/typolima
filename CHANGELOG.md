@@ -8,6 +8,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - `--jobs N|auto` / `-j` (and `jobs:` in `.typolimarc`): opt-in parallel processing in worker processes. The default stays sequential; `auto` uses all available CPUs and N is capped at the CPU and file count. Results, messages and `--verbose` statistics are identical to a sequential run and keep input order. A 300-page site (34 MB) went from 28 s to 5.6 s on 10 cores.
 
+### Fixed
+- French (`--lang fr`, issue #1): standard numbers such as `IEC 60906-1` are no longer split into thousands groups or given an en dash; the hyphen→en-dash rule between digits is removed for French; ordinals (`1er`, `2e`, `3es`) stay glued to the number; `»` now gets a non-breaking space before it (idempotent); `A / B` slash spacing is left alone (new `punctuation.compact_slash: false`, default `true` for other languages). Thousands grouping is also skipped for digit runs touching a hyphen in all languages.
+
 ## [1.3.3] - 2026-11-13
 
 ### Changed
