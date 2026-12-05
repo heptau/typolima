@@ -16,6 +16,43 @@
     <meta name="twitter:card" content="summary">
     <link rel="canonical" href="https://typolima.80.cz/">
 
+    <!-- Structured data: tells search engines this is a software product, not a blog post. -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "WebSite",
+                "@id": "https://typolima.80.cz/#website",
+                "url": "https://typolima.80.cz/",
+                "name": "TypoLima",
+                "description": "Conservative typographic fixer for HTML, PHP, Hugo templates, Markdown, JavaScript translation files and text files.",
+                "inLanguage": "en",
+                "publisher": { "@type": "Person", "name": "Zbyněk Vanžura" }
+            },
+            {
+                "@type": "SoftwareApplication",
+                "@id": "https://typolima.80.cz/#software",
+                "name": "TypoLima",
+                "applicationCategory": "DeveloperApplication",
+                "applicationSubCategory": "Typography tool",
+                "operatingSystem": "Windows, macOS, Linux",
+                "programmingLanguage": "Python",
+                "license": "https://opensource.org/licenses/MIT",
+                "isAccessibleForFree": true,
+                "url": "https://typolima.80.cz/",
+                "downloadUrl": "https://github.com/heptau/typolima/releases",
+                "codeRepository": "https://github.com/heptau/typolima",
+                "installUrl": "https://github.com/heptau/typolima/releases",
+                "description": "TypoLima is a conservative typographic fixer for HTML, PHP, Hugo templates, Markdown, JavaScript translation files and text files. It fixes quotes, dashes, non-breaking spaces and number formats for 34 language variants without touching your code.",
+                "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+                "author": { "@type": "Person", "name": "Zbyněk Vanžura" },
+                "isPartOf": { "@id": "https://typolima.80.cz/#website" }
+            }
+        ]
+    }
+    </script>
+
     <!--
         Fonts: Source Serif 4 (headings + quote specimens), Inter (UI text), JetBrains Mono (code).
         All three cover Latin Extended, Cyrillic, Greek and Vietnamese, and all draw „ “ ” « » correctly.
