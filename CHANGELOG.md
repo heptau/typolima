@@ -5,6 +5,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **JavaScript support** (`.js`, `.mjs`, `.cjs`): the texts that are values of object properties - translation dictionaries such as `"hero.title": "Data z vaší váhy"` - are fixed in place, without wrapping them in HTML first. Values are processed like HTML fragments (markup, entities and URLs untouched); keys, code, comments, regular expressions and strings that are not property values are never touched, nor are properties named like code (`selector`, `class`, `href`, `src`, `url`, ...). Escape sequences are kept as written and added non-breaking spaces are written as `\u00a0` / `\u202f`. `node_modules` and `*.min.js` are skipped in recursive runs unless `--include` is given.
+- `--auto-detect` recognises a translation file named after its language inside a locale directory (`lang/cs.js`, `locales/en-US.js`, `i18n/de.mjs`).
+
+### Fixed
+- Consecutive non-breaking-space prepositions needed several runs to settle (`for the whole` got its second space only on the second run); one run is enough now.
+
 ## [1.3.4] - 2026-12-05
 
 ### Added

@@ -4,13 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TypoLima – Conservative Typographic Fixer for HTML &amp; Text</title>
-    <meta name="description" content="TypoLima is a conservative typographic fixer for HTML, PHP, Hugo templates, Markdown and text files. It fixes quotes, dashes, non-breaking spaces and number formats for 34 language variants without touching your code.">
-    <meta name="keywords" content="typography, typographic fixer, HTML, Hugo, Markdown, quotes, non-breaking space, Czech typography, nbsp">
-    <meta name="author" content="tvujnick">
+    <meta name="description" content="TypoLima is a conservative typographic fixer for HTML, PHP, Hugo templates, Markdown, JavaScript translation files and text files. It fixes quotes, dashes, non-breaking spaces and number formats for 34 language variants without touching your code.">
+    <meta name="keywords" content="typography, typographic fixer, HTML, Hugo, Markdown, JavaScript, i18n, quotes, non-breaking space, Czech typography, nbsp">
+    <meta name="author" content="Zbyněk Vanžura">
     <meta name="robots" content="index, follow">
     <meta name="theme-color" content="#1f5a3a">
     <meta property="og:title" content="TypoLima – Typographic Fixer for HTML &amp; Text">
-    <meta property="og:description" content="Conservative tool that fixes typographic issues in HTML, PHP, Hugo templates, Markdown and text files according to language-specific rules.">
+    <meta property="og:description" content="Conservative tool that fixes typographic issues in HTML, PHP, Hugo templates, Markdown, JavaScript translation files and text files according to language-specific rules.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://typolima.80.cz/">
     <meta name="twitter:card" content="summary">
@@ -258,7 +258,7 @@
                 <div>
                     <p class="eyebrow">Labor limae for the web</p>
                     <h1>Typography, <em>polished</em> — never broken.</h1>
-                    <p class="lead">TypoLima fixes quotes, dashes, non-breaking spaces and number formats in HTML, PHP, Hugo templates, Markdown and plain text. It only touches text — never tags, scripts or template code.</p>
+                    <p class="lead">TypoLima fixes quotes, dashes, non-breaking spaces and number formats in HTML, PHP, Hugo templates, Markdown, JavaScript translations and plain text. It only touches text — never tags, scripts or template code.</p>
                     <div class="hero-actions">
                         <a class="btn btn-primary" href="#installation">Install</a>
                         <a class="btn btn-ghost" href="#examples">See examples</a>
@@ -294,6 +294,7 @@
                     <li><code>&lt;script&gt;</code>, <code>&lt;style&gt;</code>, <code>&lt;code&gt;</code>, <code>&lt;pre&gt;</code> skipped</li>
                     <li>Hugo <code>{{ }}</code> and PHP <code>&lt;?php ?&gt;</code> skipped</li>
                     <li>Markdown front matter and code blocks skipped</li>
+                    <li>JavaScript code, keys, comments and regexes skipped</li>
                     <li>ISO dates, IDs, URLs and codes left alone</li>
                     <li>Dry run and diff before any file is written</li>
                 </ul>
@@ -336,8 +337,12 @@
                         <p><code>--preserve-format</code> edits text nodes in place, so attribute order, self-closing style and whitespace stay identical and the diff shows only real typographic changes.</p>
                     </div>
                     <div class="feature">
+                        <h3>JavaScript translations</h3>
+                        <p>In <code>.js</code>, <code>.mjs</code> and <code>.cjs</code> files it fixes only the texts that are values of object properties, such as the entries of a translation dictionary. Keys, code, comments and regexes are never touched; HTML inside a value is handled like an HTML file, and added non-breaking spaces are written as <code>\u00a0</code>.</p>
+                    </div>
+                    <div class="feature">
                         <h3>Auto-detection</h3>
-                        <p>Picks the language from <code>&lt;html lang&gt;</code>, a filename such as <code>article.cs.html</code>, or your <code>.typolimarc</code>.</p>
+                        <p>Picks the language from <code>&lt;html lang&gt;</code>, a filename such as <code>article.cs.html</code> or <code>lang/cs.js</code>, or your <code>.typolimarc</code>.</p>
                     </div>
                 </div>
             </div>
@@ -525,13 +530,17 @@ typolima public/ --lang de --recursive --exclude "_*"
 # HTML but not minified
 typolima site/ --lang fr --include "*.html" --exclude "*.min.html"</code></pre>
 
+                <h3>JavaScript translation files</h3>
+                <pre><code>typolima docs/lang/ --recursive --auto-detect --in-place</code></pre>
+                <p>Works on dictionaries such as <code>"hero.title": "Data z vaší váhy"</code>: only the property values change, so <code>"Data z vaší váhy"</code> becomes <code>"Data z\u00a0vaší váhy"</code>. The language comes from the file name (<code>lang/cs.js</code>, <code>messages.cs.js</code>) or <code>--lang</code>. Strings that are not property values (selectors, URLs, <code>import</code> paths, comparisons), keys such as <code>selector</code> or <code>href</code>, <code>node_modules</code> and <code>*.min.js</code> are skipped.</p>
+
                 <h3>Backup before in-place changes</h3>
                 <pre><code>typolima site/ --lang cs --in-place --backup</code></pre>
                 <p>Creates files such as <code>index.html.bak</code> before modifying the originals.</p>
 
                 <h3>Auto-detect language</h3>
                 <pre><code>typolima site/ --recursive --auto-detect</code></pre>
-                <p>Detects the language from <code>&lt;html lang="fr"&gt;</code>, a filename like <code>article.cs.html</code>, or your <code>.typolimarc</code>.</p>
+                <p>Detects the language from <code>&lt;html lang="fr"&gt;</code>, a filename like <code>article.cs.html</code> (or <code>lang/cs.js</code> for JavaScript dictionaries), or your <code>.typolimarc</code>.</p>
 
                 <h3>Verbose statistics</h3>
                 <pre><code>typolima site/ --lang cs --verbose</code></pre>

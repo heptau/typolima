@@ -98,6 +98,13 @@ def detect_lang_from_filename(path: Path) -> str:
     if match:
         return normalize_lang(match.group(1))
 
+    # A translation dictionary named after its language: lang/cs.js,
+    # locales/en-US.js. Restricted to JavaScript in a locale directory so that
+    # "no.txt" or "docs/it.md" are not mistaken for Norwegian and Italian.
+    if (path.suffix.lower() in _JS_EXTENSIONS and path.parent.name.lower() in _LOCALE_DIRS
+            and re.fullmatch(r'[a-z]{2,3}(?:[-_][a-z]{2,4})?', name)):
+        return normalize_lang(name)
+
     return None
 
 
@@ -421,8 +428,11 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
         # Filter for strings only to avoid TypeError in re.escape
         preps_strs = [re.escape(str(p)) for p in preps if p and isinstance(p, (str, int, float))]
         if preps_strs:
-            pat = r"\b(" + "|".join(preps_strs) + r") +(\S)"
-            text = re.sub(pat, rf"\1{UNICODE_NBSP}\2", text, flags=re.IGNORECASE)
+            # The next character is only looked at, not consumed: otherwise
+            # the first letter of a following preposition ("for the") is eaten
+            # by this match and that preposition waits for the next run.
+            pat = r"\b(" + "|".join(preps_strs) + r") +(?=\S)"
+            text = re.sub(pat, rf"\1{UNICODE_NBSP}", text, flags=re.IGNORECASE)
 
     # ──────────────────────────────────────
     # 3. Apostrophes – smart ones
@@ -850,6 +860,242 @@ def _can_reserialize(content: str, suffix: str) -> bool:
     return bool(_HTML_ROOT_RE.search(content))
 
 
+_JS_EXTENSIONS = (".js", ".mjs", ".cjs")
+
+# Directory names that conventionally hold translation dictionaries; a file
+# called after a language inside one of them ("lang/cs.js") is detected as
+# that language.
+_LOCALE_DIRS = {"lang", "langs", "language", "languages", "locale", "locales",
+                "i18n", "l10n", "translations", "messages"}
+
+# Property names whose values are code, not prose. The value of `selector:`
+# or `class:` must keep its single spaces and letters exactly as written.
+_JS_NON_PROSE_KEYS = {
+    "selector", "selectors", "query", "regex", "regexp", "pattern", "code",
+    "class", "classname", "classes", "href", "src", "srcset", "url", "uri",
+    "path", "id", "rel", "method", "event", "mime", "mimetype", "type", "locale",
+}
+
+# Tokens after which a "/" starts a regular expression instead of a division.
+_JS_REGEX_PRECEDERS = set("(,=:[!&|?{};+-*%<>~^")
+_JS_REGEX_KEYWORDS = {"return", "typeof", "instanceof", "in", "of", "new", "delete",
+                      "void", "throw", "case", "do", "else", "yield", "await"}
+_JS_IDENT_RE = re.compile(r"[A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*")
+_JS_NUMBER_RE = re.compile(r"\d[\w.]*")
+
+# One escape sequence of a string literal (or a literal sentinel character,
+# which must survive the round trip like an escape does).
+_JS_ESCAPE_RE = re.compile(
+    r"\\(?:u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])|" + _SPAN_SENTINEL
+)
+# Escapes that stand for a plain character the rules should see as such.
+_JS_DECODED_ESCAPES = {
+    "\\\\": "\\", '\\"': '"', "\\'": "'", "\\`": "`",
+    "\\u00a0": UNICODE_NBSP, "\\u00A0": UNICODE_NBSP,
+    "\\u202f": UNICODE_NNBSP, "\\u202F": UNICODE_NNBSP,
+}
+_HTML_TAG_RE = re.compile(r"</?[a-zA-Z!]")
+
+
+def _js_value_strings(src: str):
+    """
+    Yield (start, end) of the string literals in `src` that are the *value of
+    an object property* - `"key": "text"` / `key: 'text'` / `` key: `text` ``.
+
+    That is the shape of translation dictionaries and UI message tables, and
+    nearly the only place in JavaScript where a string is reliably prose.
+    Strings elsewhere (selectors, URLs, paths, event names, comparisons,
+    `import` specifiers ...) are never touched. Comments and regular
+    expression literals are skipped, template literals with `${}` are
+    scanned through (their static parts are not yielded).
+
+    This is a small scanner, not a JavaScript parser: it only has to keep
+    track of where strings and comments begin and end. Whenever it is unsure
+    (an unterminated string, a "/" it cannot classify) it yields less, never more.
+    """
+    n = len(src)
+    i = 0
+    toks: List[tuple] = []     # the last three significant tokens: (kind, text)
+    templates: List[int] = []  # brace depth at each open "${" of a template literal
+    depth = 0
+
+    def push(kind: str, text: str) -> None:
+        toks.append((kind, text))
+        del toks[:-3]
+
+    def is_value_position() -> bool:
+        if len(toks) < 3 or toks[-1] != ("p", ":"):
+            return False
+        kind, key = toks[-2]
+        if kind not in ("str", "id", "num") or toks[-3] not in (("p", "{"), ("p", ",")):
+            return False
+        if kind == "str":
+            key = key[1:-1]
+        return key.lower() not in _JS_NON_PROSE_KEYS
+
+    def scan_template(j: int) -> tuple:
+        """From inside a template literal: (index after the end, opened a "${")."""
+        while j < n:
+            ch = src[j]
+            if ch == "\\":
+                j += 2
+            elif ch == "`":
+                return j + 1, False
+            elif ch == "$" and src.startswith("${", j):
+                return j + 2, True
+            else:
+                j += 1
+        return n, False
+
+    while i < n:
+        c = src[i]
+        if c.isspace() or c == "\ufeff":
+            i += 1
+        elif src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+        elif src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        elif c in "\"'":
+            j = i + 1
+            while j < n and src[j] not in (c, "\n"):
+                j += 2 if src[j] == "\\" else 1
+            if j >= n or src[j] != c:      # unterminated: give up on this line
+                nl = src.find("\n", i)
+                i = n if nl < 0 else nl
+                continue
+            j += 1
+            if is_value_position():
+                yield i, j
+            push("str", src[i:j])
+            i = j
+        elif c == "`":
+            j, opened = scan_template(i + 1)
+            if opened:
+                templates.append(depth)
+            elif is_value_position():
+                yield i, j
+            push("str", "``")
+            i = j
+        elif c == "}" and templates and depth == templates[-1]:
+            templates.pop()
+            j, opened = scan_template(i + 1)
+            if opened:
+                templates.append(depth)
+            push("str", "``")
+            i = j
+        elif c == "/":
+            prev = toks[-1] if toks else ("p", "(")
+            regex_allowed = (prev[0] == "p" and prev[1] in _JS_REGEX_PRECEDERS) or \
+                            (prev[0] == "id" and prev[1] in _JS_REGEX_KEYWORDS)
+            end = -1
+            if regex_allowed:
+                j, in_class = i + 1, False
+                while j < n and src[j] != "\n":
+                    ch = src[j]
+                    if ch == "\\":
+                        j += 1
+                    elif ch == "[":
+                        in_class = True
+                    elif ch == "]":
+                        in_class = False
+                    elif ch == "/" and not in_class:
+                        end = j + 1
+                        break
+                    j += 1
+            if end > 0:
+                m = _JS_IDENT_RE.match(src, end)   # flags
+                i = m.end() if m else end
+                push("regex", "")
+            else:
+                push("p", "/")
+                i += 1
+        else:
+            m = _JS_IDENT_RE.match(src, i) if not c.isdigit() else None
+            if m:
+                push("id", m.group(0))
+                i = m.end()
+                continue
+            m = _JS_NUMBER_RE.match(src, i)
+            if m:
+                push("num", m.group(0))
+                i = m.end()
+                continue
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+            push("p", c)
+            i += 1
+
+
+def _fix_js_string(literal: str, rules: Dict[str, Any]) -> str:
+    """
+    Fix the prose of one string literal (quotes included) and return the
+    literal again. The value is usually an HTML fragment ("<strong>Status:</strong>
+    works in a browser"), so markup is left alone and only the text between
+    the tags is fixed, exactly like in an HTML file.
+
+    Escape sequences are opaque (\\n, \\u00e1, \\/ come back as written); only
+    the ones that stand for a plain character are decoded so the rules see
+    it: \\" \\' \\\\ and the non-breaking spaces \\u00a0 / \\u202f. Whatever
+    the rules add is written back the same way - visible as \\u00a0 / \\u202f,
+    never as an invisible character in the source. A literal the rules do not
+    change is returned byte for byte.
+    """
+    quote, body = literal[0], literal[1:-1]
+    if quote == "`" and "${" in body.replace("\\${", ""):
+        return literal
+
+    escapes: List[str] = []
+
+    def decode(match: "re.Match") -> str:
+        text = match.group(0)
+        if text in _JS_DECODED_ESCAPES:
+            return _JS_DECODED_ESCAPES[text]
+        escapes.append(text)
+        return _SPAN_SENTINEL
+
+    decoded = _JS_ESCAPE_RE.sub(decode, body)
+    if _HTML_TAG_RE.search(decoded):
+        fixed = process_html_preserve_format(decoded, rules)
+    else:
+        fixed = fix_text(decoded, rules)
+    if fixed == decoded:
+        return literal
+
+    encoded = (fixed.replace("\\", "\\\\").replace(quote, "\\" + quote)
+               .replace(UNICODE_NBSP, "\\u00a0").replace(UNICODE_NNBSP, "\\u202f"))
+    restored = _restore_spans(encoded, escapes)
+    return literal if restored is None else quote + restored + quote
+
+
+def fix_javascript(content: str, rules: Dict[str, Any]) -> str:
+    """
+    Apply typographic rules to the texts in a JavaScript file - the values of
+    object properties such as the entries of a translation dictionary:
+
+        window.APP_TRANSLATIONS.cs = {
+            "hero.title": "Data z vaší váhy zůstávají u vás",
+        };
+
+    Code, comments, regular expressions, keys and every string that is not a
+    property value stay as they are (see _js_value_strings()).
+    """
+    out: List[str] = []
+    last = 0
+    for start, end in _js_value_strings(content):
+        literal = content[start:end]
+        fixed = _fix_js_string(literal, rules)
+        if fixed != literal:
+            out.append(content[last:start])
+            out.append(fixed)
+            last = end
+    out.append(content[last:])
+    return "".join(out)
+
+
 def _matches_pattern(path: Path, patterns: list) -> bool:
     """
     Check if path matches any of the glob patterns. A pattern is tried
@@ -955,6 +1201,8 @@ def process_file(path: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
                 soup = BeautifulSoup(orig, "lxml")
                 process_soup(soup, rules)
                 new = str(soup)
+        elif suffix in _JS_EXTENSIONS:
+            new = fix_javascript(orig, rules)
         elif suffix == ".md":
             new = fix_markdown(orig, rules)
         else:
@@ -1115,7 +1363,8 @@ def main():
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(2)
 
-    default_extensions = [".html", ".htm", ".php", ".md", ".txt", ".hbs", ".liquid", ".latte"]
+    default_extensions = [".html", ".htm", ".php", ".md", ".txt", ".hbs", ".liquid", ".latte",
+                          *_JS_EXTENSIONS]
 
     def should_include(path: Path) -> bool:
         """Check if file should be included based on include/exclude patterns."""
@@ -1126,6 +1375,10 @@ def main():
                 return False
         else:
             if not any(name.endswith(e) for e in default_extensions):
+                return False
+            # Third-party and generated JavaScript is not ours to polish.
+            if name.endswith(_JS_EXTENSIONS) and (
+                    name.endswith((".min.js", ".min.mjs", ".min.cjs")) or "node_modules" in path.parts):
                 return False
 
         if args.exclude:

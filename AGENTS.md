@@ -24,7 +24,7 @@
   - `core.py`: Main typographic fixing logic.
   - `rules/`: Language-specific YAML rules.
   - `__main__.py`: CLI entry point.
-- `tests/`: Unittest-based test suite (87 tests).
+- `tests/`: Unittest-based test suite (`test_typolima.py`, `test_regressions.py`, `test_url_fix.py`, `test_parallel.py`, `test_javascript.py`).
 - `docs/`: Documentation website (SEO-friendly HTML).
 - `CONTRIBUTING.md`: Guidelines for contributors (code style, English comments, rules).
 - `Makefile`: Build and release automation.
@@ -38,6 +38,7 @@
 - **Punctuation:** Adds or fixes spaces around punctuation as required by the language (e.g., French spacing before `!`, `?`, `:`, `;`).
 - **Dashes & Ellipsis:** Converts `--` to `–`, `---` to `—`, and `...` to `…`.
 - **Aggressive mode:** Optional conversion of symbols like `(c)` to `©`, `+-` to `±`.
+- **JavaScript (`.js`/`.mjs`/`.cjs`):** `fix_javascript()` fixes only string values of object properties (`"key": "text"`, translation dictionaries), found by a small scanner (`_js_value_strings()`) that skips comments, regexes and non-value strings; values go through the HTML fragment path, escapes stay opaque and NBSP is written as `\u00a0`. Keys such as `selector`/`href`/`class` are skipped (`_JS_NON_PROSE_KEYS`); `node_modules` and `*.min.js` are skipped in recursive runs.
 
 ## Roadmap / Improvements
 - [x] Add robust testing suite (87 tests).

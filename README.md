@@ -24,7 +24,7 @@ It only touches **text content** (never tags, attributes, scripts, style blocks,
 - Spaces around punctuation (especially French style: ? ! : ;)
 - Aggressive mode: `(c)` → `©`, `+-` → `±`, `->` → `→` etc.
 - Very conservative – skips uncertain cases
-- Works on HTML, PHP, Hugo templates, Markdown …
+- Works on HTML, PHP, Hugo templates, Markdown, JavaScript translation files …
 
 ## Supported languages (33+ languages)
 
@@ -105,11 +105,33 @@ typolima site/ --lang cs --recursive --in-place --preserve-format
 }
 ```
 
+## JavaScript translation files
+
+`.js`, `.mjs` and `.cjs` files are supported for the common case of UI texts and translation dictionaries:
+
+```js
+window.APP_TRANSLATIONS.cs = {
+	"hero.title": "Data z vaší váhy zůstávají u vás",
+	"status.text": "<strong>Stav:</strong> pro macOS a Windows",
+};
+```
+
+```bash
+typolima docs/lang/ --recursive --auto-detect --in-place
+```
+
+- Only **string values of object properties** (`"key": "text"`, `key: 'text'`, `` key: `text` ``) are fixed. Keys, code, comments, regular expressions and every other string (selectors, URLs, `import` paths, comparisons, array items) are never touched. Properties named like code (`selector`, `class`, `href`, `src`, `url`, `path`, `id`, `type`, `pattern`, …) are skipped too.
+- A value is treated as an HTML fragment, just like an HTML file: tags and attributes stay as they are, only the text between them is fixed, and `&entities;` and URLs are left alone.
+- Escape sequences (`\n`, `\u00e1`, `<\/script>`) are kept as written. Non-breaking spaces are written as `\u00a0` / `\u202f`, so they stay visible in the source, and a string that needs no change is not touched at all.
+- The language is detected from the file name when it follows `name.cs.js` or when the file is named after the language in a locale directory (`lang/cs.js`, `locales/en-US.js`, `i18n/de.mjs`); otherwise use `--lang` or `.typolimarc`.
+- Recursive runs skip `node_modules` and `*.min.js` unless you pass `--include`.
+
 ## How conservative is it?
 
 - Only replaces obvious straight quotes → curly
 - NBSP after prepositions only when very clear context
 - Skips anything inside <code>, <pre>, <script>, {{ … }}, <?php … ?>
+- In JavaScript only the string values of object properties are touched, never code
 - `--dry-run --diff` always shows colorful diff first
 - `--preserve-format` skips BeautifulSoup's HTML re-serialization (which
   otherwise reflows the whole document as a side effect) so only real
