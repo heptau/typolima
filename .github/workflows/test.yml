@@ -12,14 +12,18 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.13', '3.14', '3.15']
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.9'
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
         run: |
@@ -33,22 +37,22 @@ jobs:
       - name: Run linter
         run: |
           pip install flake8
-          flake8 typolima/ --max-line-length=100 --ignore=E501,W503 || true
+          flake8 typolima/ --max-line-length=100 --ignore=E501,W503 --per-file-ignores=__init__.py:F401
 
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.14'
 
       - name: Build package
         run: |
           pip install build
           python -m build
           pip install dist/*.whl
-          typolima --version || true
+          typolima --version

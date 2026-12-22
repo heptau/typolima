@@ -10,7 +10,7 @@
 4. **Auto-detection:** Can detect language from HTML `lang` attribute, filename patterns (e.g., `article.cs.html`), or `.typolimarc` config.
 
 ## Tech Stack
-- **Python 3.9+**
+- **Python 3.11.5+**
 - **BeautifulSoup4:** For robust HTML parsing and manipulation.
 - **lxml:** Fast HTML parser (replaces html.parser).
 - **PyYAML:** For loading language-specific rules.
@@ -24,7 +24,7 @@
   - `core.py`: Main typographic fixing logic.
   - `rules/`: Language-specific YAML rules.
   - `__main__.py`: CLI entry point.
-- `tests/`: Unittest-based test suite (`test_typolima.py`, `test_regressions.py`, `test_url_fix.py`, `test_parallel.py`, `test_javascript.py`).
+- `tests/`: Unittest-based test suite (`test_typolima.py`, `test_regressions.py`, `test_url_fix.py`, `test_parallel.py`, `test_javascript.py`, `test_robustness.py`).
 - `docs/`: Documentation website (SEO-friendly HTML).
 - `CONTRIBUTING.md`: Guidelines for contributors (code style, English comments, rules).
 - `Makefile`: Build and release automation.
@@ -57,6 +57,8 @@
 - Always run `make test` (or `pytest tests/`) before pushing any changes to the rules or core logic.
 - Available CLI options: `--lang`, `--auto-detect`, `--in-place`, `--backup`, `--dry-run`, `--diff`, `--recursive`, `--aggressive`, `--include`, `--exclude`, `--verbose`, `--jobs`
 - Use `lxml` parser for HTML files (faster than html.parser)
+- `--preserve-format`, PHP and templates go through `_MarkupScanner`; never find the end of a tag with a plain `<[^>]*>` regex (`>` occurs in attribute values, PHP blocks and template tags)
+- Files are written only through `_write_file()` (atomic) and backed up through `_create_backup()` (never overwrites); line endings are restored by `_restore_newlines()`
 - Rules loading uses caching (`@lru_cache`) for performance
 - Per-file work lives in `process_file()` and must stay free of shared state and output (it runs in worker processes for `--jobs`); all printing and writing happens in `main()`, in input order, so parallel output equals sequential output
 - PyInstaller builds need `multiprocessing.freeze_support()` at the start of `main()` for `--jobs` workers

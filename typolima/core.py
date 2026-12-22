@@ -7,7 +7,9 @@ import argparse
 import difflib
 import os
 import re
+import shutil
 import sys
+import tempfile
 from importlib.metadata import version as get_package_version
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -18,7 +20,7 @@ try:
     import yaml
 except ImportError:
     print("Error: missing dependencies", file=sys.stderr)
-    print("Run: pip install beautifulsoup4 lxml pyyaml", file=sys.stderr)
+    print("Run: pip install beautifulsoup4 lxml pyyaml 'soupsieve>=4.0.0'", file=sys.stderr)
     sys.exit(1)
 
 from functools import lru_cache
@@ -152,8 +154,11 @@ def auto_detect_language(path: Path, content: str = None) -> str:
     return detect_lang_from_config(path)
 
 
-def load_config_from_file(path: Path) -> Dict[str, Any]:
-    """Load full configuration from .typolimarc file."""
+def load_config_from_file(path: Path, warnings: Optional[List[str]] = None) -> Dict[str, Any]:
+    """
+    Load full configuration from .typolimarc file. An unreadable or invalid
+    file is ignored; the reason is appended to `warnings` when given.
+    """
     for sp in _config_search_dirs(path):
         config_file = sp / ".typolimarc"
         if config_file.is_file():
@@ -162,8 +167,11 @@ def load_config_from_file(path: Path) -> Dict[str, Any]:
                     config = yaml.safe_load(f)
                 if config and isinstance(config, dict):
                     return config
-            except Exception:
-                pass
+                if config and warnings is not None:
+                    warnings.append(f"Warning: ignoring {config_file}: not a list of 'key: value' settings")
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+                if warnings is not None:
+                    warnings.append(f"Warning: ignoring {config_file}: {e}")
         if (sp / ".git").exists():
             break
     return {}
@@ -261,6 +269,7 @@ def load_rules(lang: str, rules_dir: Path = None) -> Dict[str, Any]:
 # A period directly followed by an ASCII uppercase letter - the only place
 # where fix_text() has to decide whether to insert a space.
 _PERIOD_BEFORE_UPPER = re.compile(r"\.([A-Z])")
+_CALL_RE = re.compile(r"[A-Za-z_]\w*\(")
 
 
 def _fix_period_spacing(text: str) -> str:
@@ -291,6 +300,9 @@ def _fix_period_spacing(text: str) -> str:
         # A period that does not end a word (" .NET", start of the string) is
         # not a sentence end, so there is nothing to separate.
         if i == 0 or text[i - 1].isspace():
+            return match.group(0)
+        # "obj.Method()" is a method call, not two sentences.
+        if _CALL_RE.match(text, i + 1):
             return match.group(0)
         if token and len(token) <= 3:
             # tail of a dotted abbreviation: "…Ph.D.", "…LL.M.", "…J.A."
@@ -342,7 +354,9 @@ _PROTECTED_SPAN_RE = re.compile(
         r"&(?:[a-zA-Z][a-zA-Z0-9]{1,31}|#\d{1,7}|#[xX][0-9a-fA-F]{1,6});",  # HTML entities
         r"\b(?:https?|ftp)://[^\s<>\"]+(?<![.,;:!?)\]])",   # URLs
         r"\bwww\.[^\s<>\"]+(?<![.,;:!?)\]])",
-        r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+",                   # e-mail addresses
+        # The lookbehind starts a match only at the beginning of a word, so a
+        # very long word is not rescanned from each of its characters.
+        r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+",      # e-mail addresses
     ]),
     re.DOTALL,
 )
@@ -458,13 +472,16 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
     # ──────────────────────────────────────
     num = rules.get("numbers", {})
     thousands_sep = num.get("thousands_sep", "")
-    decimal_sep = num.get("decimal_sep", ".")
     unit_nnbsp = num.get("unit_nnbsp", False)
 
     if thousands_sep:
         # 1234567 → 1 234 567   (very simple – can be improved)
         def group(match):
-            return re.sub(r"(\d)(?=(\d{3})+(?!\d))", rf"\1{thousands_sep}", match.group(0))
+            digits = match.group(0)
+            head = len(digits) % 3
+            groups = [digits[:head]] if head else []
+            groups.extend(digits[i:i + 3] for i in range(head, len(digits), 3))
+            return thousands_sep.join(groups)
 
         # Numbers that are identifiers, not quantities, must keep their digits
         # together: an IČO ("IČO: 44361751"), a document/act number ("č. 86327")
@@ -480,7 +497,8 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
             after = text[end] if end < len(text) else ""
             if (before and before in "/?&=_#@-") or (after and after in "/?&=_#@-"):
                 return match.group(0)
-            head = context + text[:start]
+            # A label stands right before the number; a short window is enough.
+            head = (context if start < 80 else "") + text[max(0, start - 80):start]
             for lab in identifier_labels:
                 if re.search(rf"(?:^|[^\w]){re.escape(lab)}[.:]?\s*$", head, re.IGNORECASE):
                     return match.group(0)
@@ -513,8 +531,9 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
             return f"{match.group(1)}{UNICODE_NBSP}{unit}"
 
         text = re.sub(rf"(\d)({_INLINE_WS}*)({units})(?!\w)", bind_unit, text)
-        # Handle prefix currencies like $ or £ (mostly English/US)
-        text = re.sub(rf"([$£¥]){_INLINE_WS}*(\d)", rf"\1{UNICODE_NBSP}\2", text)
+        # Prefix currencies like $ or £: keep an existing space from breaking,
+        # but never add one - "$100" is the correct English spelling.
+        text = re.sub(rf"([$£¥]){_INLINE_WS}+(\d)", rf"\1{UNICODE_NBSP}\2", text)
 
     # Price rounding: 100,- -> 100,– (using en-dash)
     text = re.sub(r"(\d),-", rf"\1,{UNICODE_NBSP}–", text)
@@ -559,7 +578,8 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
     if dash_rules:
         for dr in dash_rules:
             pat = dr.get("pattern")
-            if not pat: continue
+            if not pat:
+                continue
             # Enhance pattern to handle NBSP if it was already inserted by prepositions.
             # Deliberately NOT \s: that also matches newlines, which would let this
             # eat the line break before a Markdown list item ("\n- foo") and merge
@@ -601,11 +621,11 @@ def _apply_rules(text: str, rules: Dict[str, Any], context: str = "") -> str:
 
     # Avoid spaces before comma, period (always safe)
     # A period that starts a word (".NET", ".gitignore") is not punctuation.
-    text = re.sub(r" +(,|\.(?!\w))", r"\1", text)
+    text = re.sub(r"(?<! ) +(,|\.(?!\w))", r"\1", text)
 
     # Avoid spaces before !?; ONLY if not required by language (like French)
     if not before:
-        text = re.sub(r" +([!?;])", r"\1", text)
+        text = re.sub(r"(?<! ) +([!?;])", r"\1", text)
 
     # Ensure space after comma and semicolon (always safe)
     text = re.sub(r"([,;])([A-Za-z])", r"\1 \2", text)
@@ -662,19 +682,66 @@ _FRONTMATTER_RE = re.compile(
 )
 
 # Markdown constructs that are code or markup, not prose: fenced code blocks
-# (``` and ~~~), inline code spans, link/image targets and raw HTML tags.
+# (``` and ~~~), table delimiter rows, thematic breaks, link reference
+# definitions, inline code spans, link/image targets and raw HTML tags.
 _MARKDOWN_CODE_RE = re.compile(
     "|".join([
         _SPAN_SENTINEL,
-        r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)",   # fenced code blocks
+        r"^[ \t]*(?P<fence>```|~~~).*?(?:^[ \t]*(?P=fence)[ \t]*$|\Z)",  # fenced code blocks
+        r"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$",  # | --- | :-: |
+        r"^ {0,3}(?P<rule>[-*_])(?:[ \t]*(?P=rule)){2,}[ \t]*$",  # thematic break: - - -
+        # link reference definition: [label]: url "title" (not a [^footnote])
+        r"^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*\S+"
+        r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$",
         r"```.*?```",                                     # inline triple-backtick spans
         r"`[^`\n]+`",                                     # inline code
-        r"(?<=\])\([^()\s]*(?:[ \t]+\"[^\"\n]*\")?\)",    # link target: [text](url "title")
+        # link target: [text](url "title"), the URL may contain one level of (...)
+        r"(?<=\])\((?:[^()\s]|\([^()\s]*\))*(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'))?[ \t]*\)",
         r"<!--.*?-->",                                    # HTML comments
-        r"</?[a-zA-Z][^<>\n]*>",                          # raw HTML tags
+        r"</?[a-zA-Z](?:=[ \t]*\"[^\"\n]*\"|=[ \t]*'[^'\n]*'|[^<>\n])*>",  # raw HTML tags
     ]),
     re.DOTALL | re.MULTILINE,
 )
+
+# Lines that open a container whose indented content is prose, not code:
+# list items and footnote definitions.
+_MARKDOWN_CONTAINER_RE = re.compile(r" {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|\[\^[^\]\n]+\]:)")
+_MARKDOWN_INDENT_RE = re.compile(r"(?: {4}| {0,3}\t)")
+
+
+def _protect_indented_code(text: str) -> tuple:
+    """
+    Replace the lines of indented code blocks with sentinels; same contract
+    as _protect_spans(). Expects fenced blocks to be protected already.
+
+    A block indented by four spaces or a tab is code when it follows a blank
+    line, unless it belongs to a list item or a footnote - there the same
+    indentation marks an ordinary continuation paragraph.
+    """
+    spans: List[str] = []
+    out: List[str] = []
+    in_container = False
+    after_blank = True      # the previous line is blank, code or the start
+    for line in text.splitlines(keepends=True):
+        if not line.strip():
+            out.append(line)
+            after_blank = True
+            continue
+        if _MARKDOWN_INDENT_RE.match(line):
+            if after_blank and not in_container:
+                body = line.rstrip("\r\n")
+                spans.append(body)
+                out.append(_SPAN_SENTINEL + line[len(body):])
+                continue
+        elif _MARKDOWN_CONTAINER_RE.match(line):
+            in_container = True
+        elif after_blank and not line.startswith((" ", _SPAN_SENTINEL)):
+            in_container = False
+        # Sentinels already present are spans of their own.
+        spans.extend([_SPAN_SENTINEL] * line.count(_SPAN_SENTINEL))
+        out.append(line)
+        after_blank = False
+    return "".join(out), spans
 
 
 def _protect_frontmatter(content: str) -> tuple:
@@ -716,14 +783,19 @@ def fix_markdown(content: str, rules: Dict[str, Any]) -> str:
     - YAML/TOML frontmatter (---...--- / +++...+++)
     - Fenced code blocks (```...``` and ~~~...~~~) and inline `code`
     - Link/image targets and raw HTML tags
+    - Indented code blocks, table delimiter rows, thematic breaks and link
+      reference definitions
     - Leading '-' list markers (incl. nested/indented ones)
     """
     body, frontmatter = _protect_frontmatter(content)
     protected, code_spans = _protect_spans(body, _MARKDOWN_CODE_RE)
+    protected, indented_spans = _protect_indented_code(protected)
     protected = _protect_list_markers(protected)
     protected = fix_text(protected, rules)
     protected = _restore_list_markers(protected)
-    restored = _restore_spans(protected, code_spans)
+    restored = _restore_spans(protected, indented_spans)
+    if restored is not None:
+        restored = _restore_spans(restored, code_spans)
     if restored is not None:
         body = restored
     return (frontmatter or "") + body
@@ -773,17 +845,153 @@ def process_soup(soup: BeautifulSoup, rules: Dict[str, Any]):
     recurse(soup)
 
 
-# Matches one markup token: an HTML comment, a doctype declaration, or a
-# single tag. Used to tokenize HTML without a full parser so that
-# --preserve-format can leave every byte of markup untouched.
-# PHP blocks / processing instructions and CDATA sections come first: they may
-# contain ">" ("$a > $b", "->"), and a PHP block may run to the end of the file
-# without a closing "?>".
-_MARKUP_TOKEN_RE = re.compile(
-    r"(<!--.*?-->|<\?.*?(?:\?>|\Z)|<!\[CDATA\[.*?\]\]>|<!DOCTYPE[^>]*>|<[^>]*>)",
-    re.DOTALL | re.IGNORECASE,
-)
 _TAG_NAME_RE = re.compile(r"^<\s*(/?)\s*([a-zA-Z][a-zA-Z0-9:-]*)")
+_TAG_START_RE = re.compile(r"</?[a-zA-Z]")
+# A "<" that does not start a tag, but is closed before the next one: the
+# inside of a Hugo shortcode ({{< figure ... >}}), "< b >".
+_LOOSE_MARKUP_RE = re.compile(r"<[^<>]*>")
+_LATTE_TAG_RE = re.compile(r"\{[^\s{}][^{}\n]*\}")
+# Stretches of a tag without any character _MarkupScanner has to look at.
+_TAG_RUN_RE = re.compile(r"[^>\"'<{=]+")
+_QUOTED_RUN_RE = {'"': re.compile(r'[^"<{]+'), "'": re.compile(r"[^'<{]+")}
+# Elements whose content is raw text: nothing but their own end tag is markup.
+_RAW_TEXT_TAGS = {"script", "style", "textarea"}
+
+
+class _MarkupScanner:
+    """
+    Splits HTML into text and markup tokens (tags, comments, doctypes, CDATA,
+    PHP blocks) without a full parser, so that --preserve-format can leave
+    every byte of markup untouched.
+
+    A plain regex is not enough to find the end of a tag: the ">" may belong
+    to an attribute value (alt="a > b"), a PHP block (<?= $a->b ?>) or a
+    template tag ({{ if gt .A 1 }}). Ending the tag there would turn the rest
+    of it into "prose" and rewrite the quotes of its attributes.
+    """
+
+    def __init__(self, content: str):
+        self.content = content
+        self._found: Dict[str, int] = {}
+
+    def _find(self, needle: str, pos: int) -> int:
+        """content.find() that remembers its result, to stay linear on
+        input with many opening and no closing delimiters."""
+        known = self._found.get(needle)
+        if known is None or (known != -1 and known < pos):
+            known = self._found[needle] = self.content.find(needle, pos)
+        return known
+
+    def _block_end(self, i: int) -> int:
+        """End of the PHP block or template tag starting at i, or -1."""
+        content = self.content
+        if content.startswith("<?", i):
+            end = self._find("?>", i + 2)
+            return len(content) if end < 0 else end + 2
+        for opening, closing in (("{{", "}}"), ("{%", "%}")):
+            if content.startswith(opening, i):
+                end = self._find(closing, i + 2)
+                return -1 if end < 0 else end + 2
+        match = _LATTE_TAG_RE.match(content, i)
+        return match.end() if match else -1
+
+    def _quoted_end(self, i: int) -> int:
+        """End of the attribute value whose opening quote is at i, or -1."""
+        content, quote = self.content, self.content[i]
+        run = _QUOTED_RUN_RE[quote]
+        i += 1
+        while i < len(content):
+            match = run.match(content, i)
+            if match:
+                i = match.end()
+                continue
+            if content[i] == quote:
+                return i + 1
+            end = self._block_end(i)
+            i = end if end > 0 else i + 1
+        return -1
+
+    def _tag_end(self, i: int) -> int:
+        """End of the tag starting at i, or -1 when it is not terminated."""
+        content = self.content
+        i += 1
+        expect_value = False    # just after "=": a quote opens a value
+        while i < len(content):
+            match = _TAG_RUN_RE.match(content, i)
+            if match:
+                if not match.group(0).isspace():
+                    expect_value = False
+                i = match.end()
+                continue
+            c = content[i]
+            if c == ">":
+                return i + 1
+            if c in "<{":
+                end = self._block_end(i)
+                i = end if end > 0 else i + 1
+                expect_value = False
+            elif c in "\"'" and expect_value:
+                i = self._quoted_end(i)
+                if i < 0:
+                    return -1
+                expect_value = False
+            else:
+                expect_value = c == "="
+                i += 1
+        return -1
+
+    def _token_end(self, i: int) -> int:
+        """End of the markup token starting with the "<" at i, or -1."""
+        content = self.content
+        if content.startswith("<?", i):
+            return self._block_end(i)
+        for opening, closing in (("<!--", "-->"), ("<![CDATA[", "]]>")):
+            if content.startswith(opening, i):
+                end = self._find(closing, i + len(opening))
+                if end >= 0:
+                    return end + len(closing)
+        if content.startswith("<!", i):
+            return self._find(">", i) + 1 or -1
+        if _TAG_START_RE.match(content, i):
+            # Without any ">" ahead there is no tag; with one, a tag that
+            # cannot be terminated properly ends at the first of them.
+            first = self._find(">", i)
+            if first < 0:
+                return -1
+            end = self._tag_end(i)
+            return end if end > 0 else first + 1
+        match = _LOOSE_MARKUP_RE.match(content, i)
+        return match.end() if match else -1
+
+    def _raw_text_end(self, tag: str, i: int) -> int:
+        """Where the content of a just opened <script>-like element ends."""
+        match = _TAG_NAME_RE.match(tag)
+        if not match or match.group(1) or tag.endswith("/>"):
+            return i
+        name = match.group(2).lower()
+        if name not in _RAW_TEXT_TAGS:
+            return i
+        end = re.compile(rf"</{name}(?![\w:-])", re.IGNORECASE).search(self.content, i)
+        return end.start() if end else len(self.content)
+
+    def split(self) -> List[str]:
+        """Alternating tokens: text at even, markup at odd positions."""
+        content = self.content
+        tokens: List[str] = []
+        text_start = i = 0
+        while True:
+            i = content.find("<", i)
+            if i < 0:
+                break
+            end = self._token_end(i)
+            if end < 0:
+                i += 1
+                continue
+            tokens += [content[text_start:i], content[i:end]]
+            text_start = end
+            i = self._raw_text_end(tokens[-1], end)
+        tokens.append(content[text_start:])
+        return tokens
 
 
 def process_html_preserve_format(content: str, rules: Dict[str, Any]) -> str:
@@ -799,12 +1007,11 @@ def process_html_preserve_format(content: str, rules: Dict[str, Any]) -> str:
     byte-for-byte, and fix_text() only ever runs on the text between them
     (skipping text inside SKIP_TAGS, same as process_soup).
 
-    Trade-off: this is a regex tokenizer, not a real HTML parser, so it
-    assumes well-formed markup (no unescaped '>' inside attribute values).
-    That's an acceptable trade for a mode whose whole purpose is to
-    guarantee zero incidental reformatting.
+    Trade-off: _MarkupScanner is a small tokenizer, not a real HTML parser.
+    It understands quoted attribute values, PHP blocks and template tags
+    inside a tag, but does not repair broken markup.
     """
-    tokens = _MARKUP_TOKEN_RE.split(content)
+    tokens = _MarkupScanner(content).split()
     skip_stack = []
     out = []
     # Tail of the last ~80 characters of *text* seen so far, handed to
@@ -1115,6 +1322,7 @@ def _matches_pattern(path: Path, patterns: list) -> bool:
 
 _HTML_EXTENSIONS = (".html", ".htm", ".php", ".hbs", ".liquid", ".latte")
 
+
 def _available_cpus() -> int:
     """CPUs this process may actually use (respects affinity/cgroup limits where known)."""
     try:
@@ -1155,21 +1363,101 @@ def _count_stats(orig: str, new: str) -> Dict[str, int]:
     }
 
 
+_NEWLINE_RE = re.compile(r"\r\n|\r|\n")
+
+
+def _restore_newlines(text: str, raw: str) -> str:
+    """
+    Give `text` (which uses "\\n" only) the line endings of `raw`. They are
+    copied line by line; if the number of lines differs, the most frequent
+    ending of `raw` is used throughout.
+    """
+    if "\r" not in raw:
+        return text
+    endings = _NEWLINE_RE.findall(raw)
+    lines = text.split("\n")
+    if len(lines) != len(endings) + 1:
+        endings = [max(set(endings), key=endings.count)] * (len(lines) - 1)
+    return "".join(line + end for line, end in zip(lines, endings + [""]))
+
+
+def _create_backup(path: Path) -> Path:
+    """
+    Copy `path` to "<name>.bak". An existing backup is never overwritten - it
+    may hold the only copy of the original - so later ones are numbered
+    (".bak.1", ".bak.2", ...).
+    """
+    number = 0
+    while True:
+        backup = Path(f"{path}.bak" + (f".{number}" if number else ""))
+        try:
+            # "x" creates the file or fails, it never follows a symlink.
+            target = backup.open("xb")
+        except FileExistsError:
+            number += 1
+            continue
+        with target, path.open("rb") as source:
+            shutil.copyfileobj(source, target)
+        shutil.copystat(path, backup)
+        return backup
+
+
+def _write_file(path: Path, text: str) -> None:
+    """
+    Replace the content of `path` atomically: an interrupted write leaves the
+    original file intact, not a truncated one.
+
+    Falls back to writing in place where replacing the file would lose
+    something: other hard links to it, its owner, or a directory in which no
+    new file may be created.
+    """
+    data = text.encode("utf-8")
+    path = path.resolve()   # keep a symlink given on the command line a symlink
+    info = path.stat()
+    if not os.access(path, os.W_OK):
+        raise PermissionError(f"{path} is read-only")
+
+    tmp_name = None
+    try:
+        if info.st_nlink == 1:
+            fd, tmp_name = tempfile.mkstemp(prefix=".typolima-", dir=path.parent)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            tmp_info = os.stat(tmp_name)
+            if (tmp_info.st_uid, tmp_info.st_gid) != (info.st_uid, info.st_gid):
+                os.chown(tmp_name, info.st_uid, info.st_gid)
+            shutil.copymode(path, tmp_name)
+            os.replace(tmp_name, path)
+            return
+    except PermissionError:
+        pass
+    finally:
+        if tmp_name and os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+    path.write_bytes(data)
+
+
 def process_file(path: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
     """
     Read and fix one file without touching any shared state or the output
     streams, so it can run in a worker process. Everything the caller needs
-    to report is returned: `status` ("ok" or "skipped"), the `warnings` to
-    print to stderr (in order), `orig`/`new` text and, for --verbose, `stats`.
+    to report is returned: `status` ("ok", "skipped" for an unknown language
+    or "error"), the `warnings` to print to stderr (in order), `orig`/`new`
+    text with "\\n" line endings, `output` (`new` with the line endings of the
+    file) and, for --verbose, `stats`.
     """
-    result = {"path": path, "status": "skipped", "warnings": [], "orig": None, "new": None, "stats": None}
+    result = {"path": path, "status": "error", "warnings": [], "orig": None, "new": None,
+              "output": None, "stats": None}
 
     try:
-        orig = path.read_text(encoding="utf-8")
+        raw = path.read_bytes().decode("utf-8")
     except (UnicodeDecodeError, OSError) as e:
         result["warnings"].append(f"Warning: cannot read {path}: {e}")
         return result
 
+    orig = raw.replace("\r\n", "\n").replace("\r", "\n")
     suffix = path.suffix.lower()
 
     # Determine which rules to use
@@ -1180,6 +1468,7 @@ def process_file(path: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
             detected_lang = normalize_lang(opts["lang"])
         if not detected_lang:
             result["warnings"].append(f"Warning: could not detect language for {path}, skipping")
+            result["status"] = "skipped"
             return result
         try:
             rules = load_rules(detected_lang)
@@ -1214,6 +1503,7 @@ def process_file(path: Path, opts: Dict[str, Any]) -> Dict[str, Any]:
     result["status"] = "ok"
     result["orig"] = orig
     result["new"] = new
+    result["output"] = _restore_newlines(new, raw)
     if opts["verbose"] and new != orig:
         result["stats"] = _count_stats(orig, new)
     return result
@@ -1298,7 +1588,10 @@ def main():
     # Load config file to fill in defaults
     config = {}
     if args.path:
-        config = load_config_from_file(Path(args.path[0]))
+        config_warnings: List[str] = []
+        config = load_config_from_file(Path(args.path[0]), config_warnings)
+        for warning in config_warnings:
+            print(warning, file=sys.stderr)
 
     # Override config with CLI arguments (CLI takes precedence)
     if args.lang is None and config.get("language"):
@@ -1398,7 +1691,14 @@ def main():
                 continue
             # Walk everything and let should_include() decide, so --include
             # patterns outside the default extensions are honoured too.
-            candidates = sorted(f for f in path.rglob("*") if f.is_file())
+            candidates = []
+            for f in sorted(f for f in path.rglob("*") if f.is_file()):
+                # A symlink may lead out of the given directory; its target is
+                # processed on its own when it lies inside.
+                if not f.is_symlink():
+                    candidates.append(f)
+                elif should_include(f):
+                    print(f"Warning: skipping symbolic link {f}", file=sys.stderr)
         elif path.is_file():
             candidates = [path]
         else:
@@ -1416,6 +1716,7 @@ def main():
     status = sys.stderr if to_stdout else sys.stdout
 
     changed = 0
+    skipped = 0
     errors = 0
     stats = {"quotes": 0, "dashes": 0, "nbsp": 0, "apostrophes": 0, "symbols": 0, "spaces": 0}
 
@@ -1472,6 +1773,9 @@ def main():
         path = result["path"]
         for warning in result["warnings"]:
             print(warning, file=sys.stderr)
+        if result["status"] == "skipped":
+            skipped += 1
+            continue
         if result["status"] != "ok":
             errors += 1
             continue
@@ -1505,9 +1809,8 @@ def main():
             if args.in_place:
                 try:
                     if args.backup:
-                        import shutil
-                        shutil.copy2(path, Path(str(path) + ".bak"))
-                    path.write_text(new, encoding="utf-8")
+                        _create_backup(path)
+                    _write_file(path, result["output"])
                     print(f"Fixed: {path}")
                 except OSError as e:
                     print(f"Warning: cannot write {path}: {e}", file=sys.stderr)
@@ -1519,6 +1822,9 @@ def main():
         print(f"\nWould fix {changed} file(s)", file=status)
     else:
         print(f"\nFixed {changed} file(s)", file=status)
+
+    if skipped > 0:
+        print(f"\n{skipped} file(s) skipped, language not detected", file=sys.stderr)
 
     if errors > 0:
         print(f"\n{errors} file(s) skipped due to errors", file=sys.stderr)
@@ -1532,8 +1838,10 @@ def main():
         if stats["nbsp"]:
             print(f"  Non-breaking spaces added: {stats['nbsp']}", file=status)
 
-    # A path that does not exist is a user error, not a skipped file.
-    if missing:
+    # Files that could not be read, processed or written, and paths that do
+    # not exist, must not look like success to scripts. A file whose language
+    # is unknown is only skipped.
+    if missing or errors:
         sys.exit(1)
 
 

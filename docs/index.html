@@ -437,7 +437,7 @@
             <div class="container">
                 <div class="section-head">
                     <h2>Installation</h2>
-                    <p>Python 3.9+ is needed for pip and source installs. The Homebrew build is a standalone binary that runs on both Intel and Apple Silicon Macs.</p>
+                    <p>Python 3.11.5+ is needed for pip and source installs. The Homebrew build is a standalone binary that runs on both Intel and Apple Silicon Macs.</p>
                 </div>
                 <div class="install-grid">
                     <div class="install-method">
@@ -536,7 +536,7 @@ typolima site/ --lang fr --include "*.html" --exclude "*.min.html"</code></pre>
 
                 <h3>Backup before in-place changes</h3>
                 <pre><code>typolima site/ --lang cs --in-place --backup</code></pre>
-                <p>Creates files such as <code>index.html.bak</code> before modifying the originals.</p>
+                <p>Creates files such as <code>index.html.bak</code> before modifying the originals. An existing backup is never overwritten; later ones are numbered (<code>index.html.bak.1</code>).</p>
 
                 <h3>Auto-detect language</h3>
                 <pre><code>typolima site/ --recursive --auto-detect</code></pre>

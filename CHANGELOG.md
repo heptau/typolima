@@ -5,6 +5,23 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- Python 3.11.5 or newer is required for pip and source installs (3.9 is end-of-life and `soupsieve` without known vulnerabilities needs 3.11.5). The standalone binary is not affected.
+- The exit code is 1 when a file could not be read, processed or written. Files skipped because their language is unknown do not count as errors.
+- `--recursive` skips symbolic links with a warning, so files outside the given directory are never modified. A symlink given directly on the command line is still followed.
+- `--backup` never overwrites an existing `.bak`; later backups are numbered (`.bak.1`, `.bak.2`, ...).
+- CI tests Python 3.11, 3.13, 3.14 and 3.15, and linting errors fail the build.
+
+### Fixed
+- **Attributes were corrupted in PHP, templates, fragments and with `--preserve-format`** when a tag contained `>` in a value, a PHP block or a template tag: `<a href="<?= $url ?>" title="Hello">` became `title=„Hello“`. The end of a tag is now found by a scanner that understands them.
+- Text inside `<script>`, `<style>` and `<textarea>` is skipped up to its own end tag, also when it contains `<`.
+- Line endings (CRLF, also mixed) are kept with `--in-place`; they were converted to LF.
+- Files are replaced atomically, so an interrupted write no longer leaves a truncated file.
+- Markdown: indented code blocks, table delimiter rows (`| -- | -- |`), thematic breaks (`- - -`), link reference definitions and link targets containing parentheses are left alone.
+- `obj.Method()` is no longer split into `obj. Method()`, and no space is inserted into `$100`.
+- Very long runs of digits, spaces or letters no longer take quadratic time.
+- An invalid `.typolimarc` is reported instead of being silently ignored.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added

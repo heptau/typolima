@@ -19,7 +19,7 @@ TypoLima supports these CLI options:
 - `--lang` / `-l` - Language code (required unless using `--auto-detect`)
 - `--auto-detect` / `-a` - Auto-detect language from HTML lang attribute, filename, or .typolimarc
 - `--in-place` / `-i` - Modify files in place
-- `--backup` / `-b` - Create .bak backup before modifying
+- `--backup` / `-b` - Create .bak backup before modifying (existing backups are kept, later ones are numbered)
 - `--dry-run` - Show what would change without modifying
 - `--diff` - Show detailed diff
 - `--recursive` / `-r` - Process directories recursively
@@ -37,7 +37,7 @@ We use a `Makefile` to simplify development tasks.
 
 ### Prerequisites
 
-- Python 3.9+
+- Python 3.11.5+
 - `pip install build pyinstaller beautifulsoup4 lxml pyyaml tqdm pytest`
 
 ### Common Commands
@@ -66,9 +66,9 @@ We use a `Makefile` to simplify development tasks.
 ## CI/CD
 
 All changes are automatically tested via GitHub Actions. The workflow runs:
-- Tests on Python 3.9
-- Build verification on Python 3.11
-- Basic linting with flake8
+- Tests on Python 3.11, 3.13, 3.14 and 3.15
+- Build verification on Python 3.14
+- Linting with flake8 (a finding fails the build)
 
 Make sure all tests pass before submitting a PR.
 

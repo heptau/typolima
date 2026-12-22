@@ -78,8 +78,8 @@ $(BUILD_VENV_PYTHON):
 	fi
 	@echo "Creating $(BUILD_VENV) with $(BUILD_PYTHON)..."
 	@$(BUILD_PYTHON) -m venv $(BUILD_VENV)
-	@$(BUILD_VENV_PYTHON) -m pip -q install --upgrade pip
-	@$(BUILD_VENV_PYTHON) -m pip -q install pyinstaller beautifulsoup4 lxml tqdm
+	@$(BUILD_VENV_PYTHON) -m pip -q install --upgrade pip setuptools
+	@$(BUILD_VENV_PYTHON) -m pip -q install pyinstaller beautifulsoup4 lxml tqdm 'soupsieve>=4.0.0'
 	@$(BUILD_VENV_PYTHON) -m pip -q install --no-binary PyYAML --force-reinstall PyYAML
 	@echo "Build environment ready."
 

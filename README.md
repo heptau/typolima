@@ -81,7 +81,7 @@ typolima public/ --lang de --recursive --exclude "_*"
 # Combine include and exclude
 typolima site/ --lang fr --recursive --include "*.html" --exclude "*.min.html"
 
-# With backup (creates .bak files)
+# With backup (creates .bak files, never overwrites an existing one)
 typolima *.html --lang cs --in-place --backup
 
 # Auto-detect language from HTML lang attribute, filename, or .typolimarc
@@ -188,7 +188,7 @@ Example file: [`.typolimarc.example`](.typolimarc.example)
 
 **"Error: missing dependencies"**
 ```bash
-pip install beautifulsoup4 lxml pyyaml
+pip install beautifulsoup4 lxml pyyaml 'soupsieve>=4.0.0'
 ```
 
 **"Rules file not found"**
