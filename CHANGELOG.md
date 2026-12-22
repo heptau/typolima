@@ -5,6 +5,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-22
+
 ### Changed
 - Python 3.11.5 or newer is required for pip and source installs (3.9 is end-of-life and `soupsieve` without known vulnerabilities needs 3.11.5). The standalone binary is not affected.
 - The exit code is 1 when a file could not be read, processed or written. Files skipped because their language is unknown do not count as errors.
